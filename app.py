@@ -19,8 +19,8 @@ except ImportError:
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "supersecretkey")
 
-# Render proxy ke peeche real IP ke liye
-app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+# Render proxy chain ke liye (2 hops: Cloudflare + Render LB)
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=2, x_proto=1, x_host=1)
 
 ADMIN_PREFIX = os.environ.get("ADMIN_PREFIX", "changeme")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -55,7 +55,7 @@ def requires_auth(f):
 # --- Real IP ---
 
 def get_real_ip():
-    # Render/Cloudflare proxy ke peeche real client IP
+    # Pehle Cloudflare header, phir XFF, phir remote_addr
     ip = request.headers.get("CF-Connecting-IP") or \
          request.headers.get("X-Forwarded-For") or \
          request.remote_addr
@@ -207,9 +207,17 @@ def index():
 def login():
     username = request.form.get("username")
     password = request.form.get("password")
-    ip_address = get_real_ip()          # <-- REAL IP YAHAN SE
+    ip_address = get_real_ip()
     user_agent = request.headers.get("User-Agent", "")
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    # Debug: Render Logs mein actual header values dekhein
+    print("=== DEBUG IP ===")
+    print("CF-Connecting-IP:", request.headers.get("CF-Connecting-IP"))
+    print("X-Forwarded-For:", request.headers.get("X-Forwarded-For"))
+    print("remote_addr:", request.remote_addr)
+    print("final ip_address:", ip_address)
+    print("================")
 
     login_success = (
         username in VALID_CREDENTIALS
