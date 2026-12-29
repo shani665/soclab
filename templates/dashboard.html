@@ -11,7 +11,6 @@
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body { font-family: Verdana, Arial, sans-serif; background: #00021e; color: #ffffff; min-height: 100vh; }
 
-        /* Header */
         .header {
             background: #020527;
             padding: 14px 28px;
@@ -48,13 +47,11 @@
         }
         .btn-export:hover { background: rgba(255,107,138,0.22); }
 
-        /* Main */
         .main { max-width: 1280px; margin: 0 auto; padding: 24px 20px; }
 
-        /* Stat cards */
         .stats-grid {
             display: grid;
-            grid-template-columns: repeat(4, 1fr);
+            grid-template-columns: repeat(5, 1fr);
             gap: 16px;
             margin-bottom: 24px;
         }
@@ -69,7 +66,6 @@
         .stat-card .value { font-size: 40px; font-weight: bold; color: #ff6b8a; margin-bottom: 8px; }
         .stat-card .label { font-size: 12px; color: #ffffff; text-transform: uppercase; letter-spacing: 1px; }
 
-        /* Charts */
         .charts-row {
             display: grid;
             grid-template-columns: 300px 1fr;
@@ -89,7 +85,6 @@
         }
         canvas { max-height: 260px; }
 
-        /* Map */
         .map-card {
             background: #020527;
             border: 1px solid #1a1f4e;
@@ -135,7 +130,6 @@
         .leaflet-popup-tip { background: #020527; }
         .leaflet-popup-content { font-size: 13px; line-height: 1.6; min-width: 200px; }
 
-        /* Tables */
         .tables-row {
             display: grid;
             grid-template-columns: 300px 1fr;
@@ -167,7 +161,6 @@
         .badge-human { background: #003d1a; color: #6bff9a; border: 1px solid #006b30; }
         .empty-row td { text-align: center; color: #3a4070; padding: 20px; white-space: normal; }
 
-        /* All Logs section */
         .logs-card {
             background: #020527;
             border: 1px solid #1a1f4e;
@@ -217,10 +210,8 @@
             text-overflow: ellipsis;
         }
 
-        /* Footer */
         .footer { text-align: center; padding: 16px; color: #3a4070; font-size: 11px; border-top: 1px solid #0a0d2e; }
 
-        /* ── Mobile ── */
         @media (max-width: 960px) {
             .stats-grid { grid-template-columns: repeat(2, 1fr); }
             .charts-row, .tables-row { grid-template-columns: 1fr; }
@@ -286,6 +277,10 @@
             <div class="value">{{ human_pct }}%</div>
             <div class="label">Human Traffic</div>
         </div>
+        <div class="stat-card">
+            <div class="value">{{ success_count }}</div>
+            <div class="label">Successful Logins</div>
+        </div>
     </div>
 
     <!-- Charts -->
@@ -339,7 +334,7 @@
                 <thead>
                     <tr>
                         <th>Timestamp</th><th>IP</th><th>Username</th>
-                        <th>Country</th><th>City</th><th>Type</th>
+                        <th>Country</th><th>City</th><th>Type</th><th>Result</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -357,9 +352,16 @@
                                 <span class="badge badge-human">HUMAN</span>
                             {% endif %}
                         </td>
+                        <td>
+                            {% if e.success %}
+                                <span class="badge badge-human">SUCCESS</span>
+                            {% else %}
+                                <span class="badge badge-bot">FAIL</span>
+                            {% endif %}
+                        </td>
                     </tr>
                     {% else %}
-                    <tr class="empty-row"><td colspan="6">No attacks logged yet</td></tr>
+                    <tr class="empty-row"><td colspan="7">No attacks logged yet</td></tr>
                     {% endfor %}
                 </tbody>
             </table>
@@ -378,7 +380,7 @@
                 <thead>
                     <tr>
                         <th>Timestamp</th><th>IP</th><th>Username</th>
-                        <th>Country</th><th>City</th><th>User Agent</th><th>Type</th>
+                        <th>Country</th><th>City</th><th>User Agent</th><th>Type</th><th>Result</th>
                     </tr>
                 </thead>
                 <tbody id="logsBody"></tbody>
@@ -407,7 +409,6 @@
     var attackMap = null;
     var ipCache   = {};
 
-    // ── Live clock ──
     function updateClock() {
         var now = new Date();
         document.getElementById('live-date').textContent = now.toLocaleDateString('en-US', {
@@ -420,7 +421,6 @@
     updateClock();
     setInterval(updateClock, 1000);
 
-    // ── Donut chart ──
     new Chart(document.getElementById('donutChart'), {
         type: 'doughnut',
         data: {
@@ -438,7 +438,6 @@
         }
     });
 
-    // ── Timeline chart ──
     new Chart(document.getElementById('timelineChart'), {
         type: 'bar',
         data: {
@@ -462,7 +461,6 @@
         }
     });
 
-    // ── Attack Map ──
     if (D.mapPoints.length > 0) {
         attackMap = L.map('attackMap', { zoomControl: true }).setView([20, 10], 2);
         L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
@@ -474,7 +472,6 @@
             var isMostlyBot = p.bots >= p.count / 2;
             var radius = Math.max(6, Math.min(22, 6 + p.count * 1.5));
 
-            // Find unique IPs at this location from the full log
             var seen = {}, locationIPs = [];
             D.allEntries.forEach(function(e) {
                 if (e.country === p.country && e.city === p.city && !seen[e.ip]) {
@@ -483,7 +480,6 @@
                 }
             });
 
-            // Build popup HTML
             var ipRows = locationIPs.map(function(ip) {
                 var elId = 'ipd-' + ip.replace(/[^a-zA-Z0-9]/g, '-');
                 return '<div style="margin-top:6px;padding-top:6px;border-top:1px solid #1a1f4e">' +
@@ -512,7 +508,6 @@
         });
     }
 
-    // IP lookup — fires from browser to ip-api.com, no VPS traffic
     document.addEventListener('click', function(e) {
         var btn = e.target.closest ? e.target.closest('.ip-lookup-btn') : null;
         if (!btn) return;
@@ -550,7 +545,6 @@
         el.innerHTML = lines.join('<br>') || 'No details available';
     }
 
-    // ── Fullscreen map ──
     function toggleFullscreen() {
         var mapEl = document.getElementById('attackMap');
         var btn   = document.getElementById('btnFullscreen');
@@ -575,8 +569,7 @@
         }
     });
 
-    // ── All Logs table ──
-    var allLogs = D.allEntries.slice().reverse(); // newest first
+    var allLogs = D.allEntries.slice().reverse();
 
     function esc(s) {
         return String(s)
@@ -593,6 +586,9 @@
             var badge = e.is_bot
                 ? '<span class="badge badge-bot">BOT</span>'
                 : '<span class="badge badge-human">HUMAN</span>';
+            var resultBadge = e.success
+                ? '<span class="badge badge-human">SUCCESS</span>'
+                : '<span class="badge badge-bot">FAIL</span>';
             return '<tr>' +
                 '<td>' + esc(e.timestamp) + '</td>' +
                 '<td>' + esc(e.ip) + '</td>' +
@@ -601,8 +597,9 @@
                 '<td>' + esc(e.city) + '</td>' +
                 '<td class="ua-cell" title="' + esc(e.ua) + '">' + esc(e.ua) + '</td>' +
                 '<td>' + badge + '</td>' +
+                '<td>' + resultBadge + '</td>' +
                 '</tr>';
-        }).join('') || '<tr class="empty-row"><td colspan="7">No entries match</td></tr>';
+        }).join('') || '<tr class="empty-row"><td colspan="8">No entries match</td></tr>';
         document.getElementById('logsBody').innerHTML = html;
     }
 
@@ -620,15 +617,15 @@
         }));
     });
 
-    // ── CSV export ──
     function exportCSV() {
-        var headers = ['Timestamp', 'IP', 'Username', 'Country', 'City', 'User Agent', 'Type'];
+        var headers = ['Timestamp', 'IP', 'Username', 'Country', 'City', 'User Agent', 'Type', 'Result'];
         var rows = D.allEntries.map(function(e) {
             return [
                 e.timestamp, e.ip,
                 (e.username && e.username !== 'None') ? e.username : '',
                 e.country, e.city, e.ua,
-                e.is_bot ? 'BOT' : 'HUMAN'
+                e.is_bot ? 'BOT' : 'HUMAN',
+                e.success ? 'SUCCESS' : 'FAIL'
             ];
         });
         var csv = [headers].concat(rows).map(function(r) {
@@ -645,7 +642,6 @@
         URL.revokeObjectURL(url);
     }
 
-    // ── Countdown ──
     var secs = 60;
     var cdEl = document.getElementById('countdown');
     setInterval(function() {

@@ -27,6 +27,11 @@ BOT_SIGNALS = ["curl", "python", "wget", "scanner", "bot", "scrapper", "go-http-
 
 os.makedirs(os.path.join(BASE_DIR, "logs"), exist_ok=True)
 
+# Valid credentials for success/fail detection
+VALID_CREDENTIALS = {
+    "admin": os.environ.get("ADMIN_PASSWORD", "admin123")
+}
+
 # --- Auth ---
 
 def _check_auth(username, password):
@@ -47,16 +52,31 @@ def requires_auth(f):
 # --- Geolocation ---
 
 def get_location(ip):
-    if not GEOIP_AVAILABLE or not os.path.exists(GEOIP_DB):
-        return "Unknown", "Unknown"
-    try:
-        with geoip2.database.Reader(GEOIP_DB) as reader:
-            r = reader.city(ip)
-            return r.country.name or "Unknown", r.city.name or "Unknown"
-    except Exception:
-        return "Unknown", "Unknown"
+    # Pehle GeoIP try karo (public IP ke liye)
+    if GEOIP_AVAILABLE and os.path.exists(GEOIP_DB):
+        try:
+            with geoip2.database.Reader(GEOIP_DB) as reader:
+                r = reader.city(ip)
+                country = r.country.name or "Unknown"
+                city = r.city.name or "Unknown"
+                if country != "Unknown" or city != "Unknown":
+                    return country, city
+        except Exception:
+            pass
 
-# --- Map data (lat/lon per unique IP, batched GeoIP read) ---
+    # Private/loopback IP ke liye external API fallback
+    if REQUESTS_AVAILABLE:
+        try:
+            resp = http.get(f"http://ip-api.com/json/{ip}", timeout=3)
+            data = resp.json()
+            if data.get("status") == "success":
+                return data.get("country", "Unknown"), data.get("city", "Unknown")
+        except Exception:
+            pass
+
+    return "Unknown", "Unknown"
+
+# --- Map data ---
 
 def get_map_data(entries):
     if not GEOIP_AVAILABLE or not os.path.exists(GEOIP_DB):
@@ -116,17 +136,19 @@ def _splunk_send(data):
 
     threading.Thread(target=_post, daemon=True).start()
 
-# --- Log parsing (supports old format without Country/City) ---
+# --- Log parsing ---
 
 _LOG_NEW = re.compile(
     r"\[(?P<ts>[^\]]+)\] IP: (?P<ip>[\d.a-fA-F:]+) \| "
     r"Username: (?P<user>.*?) \| Password: (?P<pw>.*?) \| "
     r"Country: (?P<country>.*?) \| City: (?P<city>.*?) \| "
-    r"UA: (?P<ua>.*?) \| Bot: (?P<bot>True|False)"
+    r"UA: (?P<ua>.*?) \| Bot: (?P<bot>True|False) \| "
+    r"Success: (?P<success>True|False)"
 )
 _LOG_OLD = re.compile(
     r"\[(?P<ts>[^\]]+)\] IP: (?P<ip>[\d.a-fA-F:]+) \| "
     r"Username: (?P<user>.*?) \| Password: (?P<pw>.*?) \| "
+    r"Country: (?P<country>.*?) \| City: (?P<city>.*?) \| "
     r"UA: (?P<ua>.*?) \| Bot: (?P<bot>True|False)"
 )
 
@@ -148,6 +170,7 @@ def parse_logs():
                     "city": d.get("city", "Unknown") or "Unknown",
                     "ua": d["ua"],
                     "is_bot": d["bot"] == "True",
+                    "success": d.get("success", "False") == "True",
                 })
     except FileNotFoundError:
         pass
@@ -176,6 +199,12 @@ def login():
     user_agent = request.headers.get("User-Agent", "")
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
+    # Login success check
+    login_success = (
+        username in VALID_CREDENTIALS
+        and VALID_CREDENTIALS[username] == password
+    )
+
     is_bot = not username or not password
     if not is_bot and user_agent:
         is_bot = any(sig in user_agent.lower() for sig in BOT_SIGNALS)
@@ -184,7 +213,8 @@ def login():
 
     log_entry = (
         f"[{timestamp}] IP: {ip_address} | Username: {username} | Password: {password} | "
-        f"Country: {country} | City: {city} | UA: {user_agent} | Bot: {is_bot}\n"
+        f"Country: {country} | City: {city} | UA: {user_agent} | Bot: {is_bot} | "
+        f"Success: {login_success}\n"
     )
 
     with open(LOG_PATH, "a") as f:
@@ -198,15 +228,19 @@ def login():
         "city": city,
         "user_agent": user_agent,
         "is_bot": is_bot,
+        "success": login_success,
     })
 
     time.sleep(random.uniform(1.2, 2.5))
-    flash(random.choice([
-        "We don't recognize that username or password. Please try again.",
-        "Your username or password is incorrect. Please try again.",
-        "Sign on failed. Please verify your username and password.",
-        "We're unable to sign you on. Please check your credentials and try again.",
-    ]), "error")
+    if login_success:
+        flash("Login successful!", "success")
+    else:
+        flash(random.choice([
+            "We don't recognize that username or password. Please try again.",
+            "Your username or password is incorrect. Please try again.",
+            "Sign on failed. Please verify your username and password.",
+            "We're unable to sign you on. Please check your credentials and try again.",
+        ]), "error")
     return redirect(url_for("index"))
 
 # --- Admin routes ---
@@ -220,6 +254,8 @@ def dashboard():
     bot_count = sum(1 for e in entries if e["is_bot"])
     human_count = total - bot_count
     bot_pct = round(bot_count / total * 100, 1) if total else 0
+    success_count = sum(1 for e in entries if e["success"])
+    fail_count = total - success_count
 
     ip_counts = {}
     for e in entries:
@@ -241,6 +277,8 @@ def dashboard():
         human_count=human_count,
         bot_pct=bot_pct,
         human_pct=round(100 - bot_pct, 1) if total else 0,
+        success_count=success_count,
+        fail_count=fail_count,
         top_ips=top_ips,
         recent=list(reversed(entries[-10:])),
         timeline_labels=list(timeline.keys()),
