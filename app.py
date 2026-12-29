@@ -1,6 +1,7 @@
 from flask import Flask, request, render_template, redirect, url_for, flash, Response
 from datetime import datetime, timedelta
 from functools import wraps
+from werkzeug.middleware.proxy_fix import ProxyFix
 import os, time, random, re, threading
 
 try:
@@ -18,6 +19,9 @@ except ImportError:
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "supersecretkey")
 
+# Render proxy ke peeche real IP ke liye
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+
 ADMIN_PREFIX = os.environ.get("ADMIN_PREFIX", "changeme")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(BASE_DIR, "logs", "attacks.log")
@@ -27,7 +31,6 @@ BOT_SIGNALS = ["curl", "python", "wget", "scanner", "bot", "scrapper", "go-http-
 
 os.makedirs(os.path.join(BASE_DIR, "logs"), exist_ok=True)
 
-# Valid credentials for success/fail detection
 VALID_CREDENTIALS = {
     "admin": os.environ.get("ADMIN_PASSWORD", "admin123")
 }
@@ -49,10 +52,20 @@ def requires_auth(f):
         return f(*args, **kwargs)
     return decorated
 
+# --- Real IP ---
+
+def get_real_ip():
+    # Render/Cloudflare proxy ke peeche real client IP
+    ip = request.headers.get("CF-Connecting-IP") or \
+         request.headers.get("X-Forwarded-For") or \
+         request.remote_addr
+    if ip and "," in ip:
+        ip = ip.split(",")[0].strip()
+    return ip
+
 # --- Geolocation ---
 
 def get_location(ip):
-    # Pehle GeoIP try karo (public IP ke liye)
     if GEOIP_AVAILABLE and os.path.exists(GEOIP_DB):
         try:
             with geoip2.database.Reader(GEOIP_DB) as reader:
@@ -64,7 +77,6 @@ def get_location(ip):
         except Exception:
             pass
 
-    # Private/loopback IP ke liye external API fallback
     if REQUESTS_AVAILABLE:
         try:
             resp = http.get(f"http://ip-api.com/json/{ip}", timeout=3)
@@ -195,11 +207,10 @@ def index():
 def login():
     username = request.form.get("username")
     password = request.form.get("password")
-    ip_address = request.remote_addr
+    ip_address = get_real_ip()          # <-- REAL IP YAHAN SE
     user_agent = request.headers.get("User-Agent", "")
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    # Login success check
     login_success = (
         username in VALID_CREDENTIALS
         and VALID_CREDENTIALS[username] == password
@@ -288,4 +299,5 @@ def dashboard():
     )
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=port)
