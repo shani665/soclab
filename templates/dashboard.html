@@ -29,7 +29,7 @@
         .main { max-width: 1500px; margin: 0 auto; padding: 24px; }
         .stats {
             display: grid;
-            grid-template-columns: repeat(6, 1fr);
+            grid-template-columns: repeat(7, 1fr);
             gap: 14px;
             margin-bottom: 24px;
         }
@@ -41,12 +41,16 @@
             padding: 18px;
             text-align: center;
         }
-        .stat-card .value { font-size: 32px; font-weight: bold; color: #ff4d6d; }
+        .stat-card .value { font-size: 28px; font-weight: bold; color: #ff4d6d; }
         .stat-card .label { font-size: 11px; color: #8899bb; text-transform: uppercase; margin-top: 6px; }
         .stat-card.critical { border-top-color: #ff2255; }
         .stat-card.critical .value { color: #ff2255; }
         .stat-card.high { border-top-color: #ffaa44; }
         .stat-card.high .value { color: #ffaa44; }
+        .stat-card.success { border-top-color: #6bff9a; }
+        .stat-card.success .value { color: #6bff9a; }
+        .stat-card.fail { border-top-color: #ff4d6d; }
+        .stat-card.fail .value { color: #ff4d6d; }
 
         .panel {
             background: #0f1424;
@@ -96,10 +100,12 @@
         .badge.low { background: #003d1a; color: #6bff9a; border: 1px solid #006b30; }
         .badge.bot { background: #4a0020; color: #ff6b8a; }
         .badge.human { background: #003d1a; color: #6bff9a; }
+        .badge.success { background: #003d1a; color: #6bff9a; border: 1px solid #006b30; }
+        .badge.fail { background: #4a0020; color: #ff6b8a; border: 1px solid #ff2255; }
 
         .logs-wrap { max-height: 460px; overflow-y: auto; }
         @media (max-width: 1024px) {
-            .stats { grid-template-columns: repeat(3, 1fr); }
+            .stats { grid-template-columns: repeat(4, 1fr); }
             .charts-row { grid-template-columns: 1fr; }
         }
         @media (max-width: 600px) {
@@ -120,6 +126,7 @@
             <div class="stat-card"><div class="value">{{ human_count }}</div><div class="label">Humans</div></div>
             <div class="stat-card critical"><div class="value">{{ critical }}</div><div class="label">Critical</div></div>
             <div class="stat-card high"><div class="value">{{ high }}</div><div class="label">High</div></div>
+            <div class="stat-card success"><div class="value">{{ success_count }}</div><div class="label">Success</div></div>
         </div>
 
         <div class="charts-row">
@@ -155,7 +162,7 @@
                         <tr>
                             <th>Timestamp</th><th>IP</th><th>Username</th><th>Password</th>
                             <th>Country</th><th>City</th><th>Lat</th><th>Lon</th>
-                            <th>Risk</th><th>Level</th><th>Reasons</th><th>Type</th>
+                            <th>Risk</th><th>Level</th><th>Reasons</th><th>Type</th><th>Result</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -179,9 +186,16 @@
                                     <span class="badge human">HUMAN</span>
                                 {% endif %}
                             </td>
+                            <td>
+                                {% if e.success %}
+                                    <span class="badge success">SUCCESS</span>
+                                {% else %}
+                                    <span class="badge fail">FAIL</span>
+                                {% endif %}
+                            </td>
                         </tr>
                         {% else %}
-                        <tr><td colspan="12" style="text-align:center;color:#555;">No attacks yet</td></tr>
+                        <tr><td colspan="13" style="text-align:center;color:#555;">No attacks yet</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>

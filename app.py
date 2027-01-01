@@ -26,6 +26,11 @@ os.makedirs(os.path.join(BASE_DIR, "logs"), exist_ok=True)
 
 BOT_SIGNALS = ["curl", "python", "wget", "scanner", "bot", "scrapper", "go-http-client"]
 
+# Valid credentials (sirf yehi success honge)
+VALID_CREDENTIALS = {
+    "admin": os.environ.get("ADMIN_PASSWORD", "admin123")
+}
+
 # --- Auth ---
 
 def _check_auth(username, password):
@@ -53,7 +58,7 @@ def get_real_ip():
         ip = ip.split(",")[0].strip()
     return ip
 
-# --- Geolocation (Country, City, Lat, Lon) ---
+# --- Geolocation ---
 
 def get_location(ip):
     if GEOIP_AVAILABLE and os.path.exists(GEOIP_DB):
@@ -136,7 +141,7 @@ _LOG_RE = re.compile(
     r"UA: (?P<ua>.*?) \| Bot: (?P<bot>True|False) \| "
     r"Risk: (?P<risk>\d+) \| Level: (?P<level>\w+) \| "
     r"Reasons: (?P<reasons>.*?) \| Fingerprint: (?P<fp>.*?) \| "
-    r"Path: (?P<path>.*)"
+    r"Success: (?P<success>True|False) \| Path: (?P<path>.*)"
 )
 
 def parse_logs():
@@ -164,23 +169,24 @@ def parse_logs():
                     "level": d["level"],
                     "reasons": d["reasons"],
                     "fingerprint": d["fp"],
+                    "success": d["success"] == "True",
                     "path": d["path"],
                 })
     except FileNotFoundError:
         pass
     return entries
 
-def write_log(ip, username, password, country, city, lat, lon, ua, is_bot, risk, level, reasons, fp, path):
+def write_log(ip, username, password, country, city, lat, lon, ua, is_bot, risk, level, reasons, fp, success, path):
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     log_entry = (
         f"[{timestamp}] IP: {ip} | Username: {username} | Password: {password} | "
         f"Country: {country} | City: {city} | Lat: {lat} | Lon: {lon} | "
         f"UA: {ua} | Bot: {is_bot} | Risk: {risk} | Level: {level} | "
-        f"Reasons: {reasons} | Fingerprint: {fp} | Path: {path}\n"
+        f"Reasons: {reasons} | Fingerprint: {fp} | Success: {success} | Path: {path}\n"
     )
     with open(LOG_PATH, "a") as f:
         f.write(log_entry)
-    print(f"ATTACK: {ip} | {country}/{city} | {username} | Risk={risk} {level} | {path}")
+    print(f"ATTACK: {ip} | {country}/{city} | {username} | Success={success} | Risk={risk} {level} | {path}")
 
 # --- Routes ---
 
@@ -196,16 +202,27 @@ def login():
     ip = get_real_ip()
     ua = request.headers.get("User-Agent", "")
 
+    # Validation: sirf VALID_CREDENTIALS match hone par success
+    login_success = (
+        username in VALID_CREDENTIALS
+        and VALID_CREDENTIALS[username] == password
+    )
+
     is_bot = not username or not password
     if not is_bot and ua:
         is_bot = any(sig in ua.lower() for sig in BOT_SIGNALS)
 
     country, city, lat, lon = get_location(ip)
     risk, level, reasons = calculate_risk(username, password, ua, ip)
-    write_log(ip, username, password, country, city, lat, lon, ua, is_bot, risk, level, reasons, fp, "/login")
+    write_log(ip, username, password, country, city, lat, lon, ua, is_bot, risk, level, reasons, fp, login_success, "/login")
 
     time.sleep(random.uniform(0.8, 1.5))
-    return redirect(url_for("bank_dashboard"))
+
+    if login_success:
+        return redirect(url_for("bank_dashboard"))
+    else:
+        flash("Invalid username or password. Please try again.", "error")
+        return redirect(url_for("index"))
 
 @app.route("/bank-dashboard")
 def bank_dashboard():
@@ -223,6 +240,8 @@ def dashboard():
     human_count = total - bot_count
     critical = sum(1 for e in entries if e["level"] == "CRITICAL")
     high = sum(1 for e in entries if e["level"] == "HIGH")
+    success_count = sum(1 for e in entries if e["success"])
+    fail_count = total - success_count
 
     ip_counts = {}
     for e in entries:
@@ -244,6 +263,8 @@ def dashboard():
         human_count=human_count,
         critical=critical,
         high=high,
+        success_count=success_count,
+        fail_count=fail_count,
         top_ips=top_ips,
         recent=list(reversed(entries[-20:])),
         timeline_labels=list(timeline.keys()),
