@@ -1,5 +1,5 @@
 from flask import Flask, request, render_template, redirect, url_for, flash, Response, jsonify
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 import os, time, random, re, threading
 
@@ -30,6 +30,9 @@ BOT_SIGNALS = ["curl", "python", "wget", "scanner", "bot", "scrapper", "go-http-
 VALID_CREDENTIALS = {
     "admin": os.environ.get("ADMIN_PASSWORD", "admin123")
 }
+
+# IST timezone
+IST = timezone(timedelta(hours=5, minutes=30))
 
 # --- Auth ---
 
@@ -177,7 +180,7 @@ def parse_logs():
     return entries
 
 def write_log(ip, username, password, country, city, lat, lon, ua, is_bot, risk, level, reasons, fp, success, path):
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    timestamp = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
     log_entry = (
         f"[{timestamp}] IP: {ip} | Username: {username} | Password: {password} | "
         f"Country: {country} | City: {city} | Lat: {lat} | Lon: {lon} | "
@@ -248,7 +251,7 @@ def dashboard():
         ip_counts[e["ip"]] = ip_counts.get(e["ip"], 0) + 1
     top_ips = sorted(ip_counts.items(), key=lambda x: x[1], reverse=True)[:5]
 
-    today = datetime.now().date()
+    today = datetime.now(IST).date()
     timeline = {(today - timedelta(days=i)).strftime("%Y-%m-%d"): 0 for i in range(6, -1, -1)}
     for e in entries:
         day = e["timestamp"][:10]
