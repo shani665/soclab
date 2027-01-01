@@ -1,7 +1,19 @@
 from flask import Flask, request, render_template, redirect, url_for, flash, Response, jsonify
 from datetime import datetime, timedelta
 from functools import wraps
-import os, time, random, re, threading, json
+import os, time, random, re, threading
+
+try:
+    import geoip2.database
+    GEOIP_AVAILABLE = True
+except ImportError:
+    GEOIP_AVAILABLE = False
+
+try:
+    import requests as http
+    REQUESTS_AVAILABLE = True
+except ImportError:
+    REQUESTS_AVAILABLE = False
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "supersecretkey")
@@ -9,6 +21,7 @@ app.secret_key = os.environ.get("FLASK_SECRET_KEY", "supersecretkey")
 ADMIN_PREFIX = os.environ.get("ADMIN_PREFIX", "changeme")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(BASE_DIR, "logs", "attacks.log")
+GEOIP_DB = os.path.join(BASE_DIR, "geoip", "GeoLite2-City.mmdb")
 os.makedirs(os.path.join(BASE_DIR, "logs"), exist_ok=True)
 
 BOT_SIGNALS = ["curl", "python", "wget", "scanner", "bot", "scrapper", "go-http-client"]
@@ -39,6 +52,38 @@ def get_real_ip():
     if ip and "," in ip:
         ip = ip.split(",")[0].strip()
     return ip
+
+# --- Geolocation (Country, City, Lat, Lon) ---
+
+def get_location(ip):
+    if GEOIP_AVAILABLE and os.path.exists(GEOIP_DB):
+        try:
+            with geoip2.database.Reader(GEOIP_DB) as reader:
+                r = reader.city(ip)
+                country = r.country.name or "Unknown"
+                city = r.city.name or "Unknown"
+                lat = r.location.latitude
+                lon = r.location.longitude
+                if country != "Unknown" or city != "Unknown":
+                    return country, city, lat, lon
+        except Exception:
+            pass
+
+    if REQUESTS_AVAILABLE:
+        try:
+            resp = http.get(f"http://ip-api.com/json/{ip}", timeout=3)
+            data = resp.json()
+            if data.get("status") == "success":
+                return (
+                    data.get("country", "Unknown"),
+                    data.get("city", "Unknown"),
+                    data.get("lat"),
+                    data.get("lon"),
+                )
+        except Exception:
+            pass
+
+    return "Unknown", "Unknown", None, None
 
 # --- Risk Score ---
 
@@ -86,6 +131,8 @@ def calculate_risk(username, password, ua, ip):
 _LOG_RE = re.compile(
     r"\[(?P<ts>[^\]]+)\] IP: (?P<ip>[\d.a-fA-F:]+) \| "
     r"Username: (?P<user>.*?) \| Password: (?P<pw>.*?) \| "
+    r"Country: (?P<country>.*?) \| City: (?P<city>.*?) \| "
+    r"Lat: (?P<lat>.*?) \| Lon: (?P<lon>.*?) \| "
     r"UA: (?P<ua>.*?) \| Bot: (?P<bot>True|False) \| "
     r"Risk: (?P<risk>\d+) \| Level: (?P<level>\w+) \| "
     r"Reasons: (?P<reasons>.*?) \| Fingerprint: (?P<fp>.*?) \| "
@@ -107,6 +154,10 @@ def parse_logs():
                     "ip": d["ip"],
                     "username": d["user"],
                     "password": d["pw"],
+                    "country": d["country"],
+                    "city": d["city"],
+                    "lat": d["lat"],
+                    "lon": d["lon"],
                     "ua": d["ua"],
                     "is_bot": d["bot"] == "True",
                     "risk": int(d["risk"]),
@@ -119,16 +170,17 @@ def parse_logs():
         pass
     return entries
 
-def write_log(ip, username, password, ua, is_bot, risk, level, reasons, fp, path):
+def write_log(ip, username, password, country, city, lat, lon, ua, is_bot, risk, level, reasons, fp, path):
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     log_entry = (
         f"[{timestamp}] IP: {ip} | Username: {username} | Password: {password} | "
+        f"Country: {country} | City: {city} | Lat: {lat} | Lon: {lon} | "
         f"UA: {ua} | Bot: {is_bot} | Risk: {risk} | Level: {level} | "
         f"Reasons: {reasons} | Fingerprint: {fp} | Path: {path}\n"
     )
     with open(LOG_PATH, "a") as f:
         f.write(log_entry)
-    print(f"ATTACK: {ip} | {username} | Risk={risk} {level} | {path}")
+    print(f"ATTACK: {ip} | {country}/{city} | {username} | Risk={risk} {level} | {path}")
 
 # --- Routes ---
 
@@ -148,22 +200,16 @@ def login():
     if not is_bot and ua:
         is_bot = any(sig in ua.lower() for sig in BOT_SIGNALS)
 
+    country, city, lat, lon = get_location(ip)
     risk, level, reasons = calculate_risk(username, password, ua, ip)
-    write_log(ip, username, password, ua, is_bot, risk, level, reasons, fp, "/login")
+    write_log(ip, username, password, country, city, lat, lon, ua, is_bot, risk, level, reasons, fp, "/login")
 
     time.sleep(random.uniform(0.8, 1.5))
-    # Hamesha fake dashboard par bhejo (attacker ko success feel ho)
     return redirect(url_for("bank_dashboard"))
 
 @app.route("/bank-dashboard")
 def bank_dashboard():
-    # Fake banking dashboard - attacker ko lagega login successful
     return render_template("bank_dashboard.html")
-
-@app.route("/api/fingerprint", methods=["POST"])
-def api_fingerprint():
-    # Frontend se fingerprint receive karo (optional)
-    return jsonify({"status": "ok"})
 
 # --- Admin SOC Dashboard ---
 
