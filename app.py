@@ -1,39 +1,17 @@
-from flask import Flask, request, render_template, redirect, url_for, flash, Response
+from flask import Flask, request, render_template, redirect, url_for, flash, Response, jsonify
 from datetime import datetime, timedelta
 from functools import wraps
-from werkzeug.middleware.proxy_fix import ProxyFix
-import os, time, random, re, threading
-
-try:
-    import geoip2.database
-    GEOIP_AVAILABLE = True
-except ImportError:
-    GEOIP_AVAILABLE = False
-
-try:
-    import requests as http
-    REQUESTS_AVAILABLE = True
-except ImportError:
-    REQUESTS_AVAILABLE = False
+import os, time, random, re, threading, json
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "supersecretkey")
 
-# Render proxy chain ke liye (2 hops: Cloudflare + Render LB)
-app.wsgi_app = ProxyFix(app.wsgi_app, x_for=2, x_proto=1, x_host=1)
-
 ADMIN_PREFIX = os.environ.get("ADMIN_PREFIX", "changeme")
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(BASE_DIR, "logs", "attacks.log")
-GEOIP_DB = os.path.join(BASE_DIR, "geoip", "GeoLite2-City.mmdb")
-
-BOT_SIGNALS = ["curl", "python", "wget", "scanner", "bot", "scrapper", "go-http-client"]
-
 os.makedirs(os.path.join(BASE_DIR, "logs"), exist_ok=True)
 
-VALID_CREDENTIALS = {
-    "admin": os.environ.get("ADMIN_PASSWORD", "admin123")
-}
+BOT_SIGNALS = ["curl", "python", "wget", "scanner", "bot", "scrapper", "go-http-client"]
 
 # --- Auth ---
 
@@ -55,7 +33,6 @@ def requires_auth(f):
 # --- Real IP ---
 
 def get_real_ip():
-    # Pehle Cloudflare header, phir XFF, phir remote_addr
     ip = request.headers.get("CF-Connecting-IP") or \
          request.headers.get("X-Forwarded-For") or \
          request.remote_addr
@@ -63,105 +40,56 @@ def get_real_ip():
         ip = ip.split(",")[0].strip()
     return ip
 
-# --- Geolocation ---
+# --- Risk Score ---
 
-def get_location(ip):
-    if GEOIP_AVAILABLE and os.path.exists(GEOIP_DB):
-        try:
-            with geoip2.database.Reader(GEOIP_DB) as reader:
-                r = reader.city(ip)
-                country = r.country.name or "Unknown"
-                city = r.city.name or "Unknown"
-                if country != "Unknown" or city != "Unknown":
-                    return country, city
-        except Exception:
-            pass
+def calculate_risk(username, password, ua, ip):
+    score = 0
+    reasons = []
 
-    if REQUESTS_AVAILABLE:
-        try:
-            resp = http.get(f"http://ip-api.com/json/{ip}", timeout=3)
-            data = resp.json()
-            if data.get("status") == "success":
-                return data.get("country", "Unknown"), data.get("city", "Unknown")
-        except Exception:
-            pass
+    if any(sig in ua.lower() for sig in BOT_SIGNALS):
+        score += 30
+        reasons.append("bot-ua")
 
-    return "Unknown", "Unknown"
+    if not username or not password:
+        score += 20
+        reasons.append("empty-cred")
 
-# --- Map data ---
+    if password and len(password) < 6:
+        score += 10
+        reasons.append("weak-pass")
 
-def get_map_data(entries):
-    if not GEOIP_AVAILABLE or not os.path.exists(GEOIP_DB):
-        return []
-    ip_stats = {}
-    for e in entries:
-        ip = e["ip"]
-        if ip not in ip_stats:
-            ip_stats[ip] = {"count": 0, "bots": 0}
-        ip_stats[ip]["count"] += 1
-        if e["is_bot"]:
-            ip_stats[ip]["bots"] += 1
-    points = {}
-    try:
-        with geoip2.database.Reader(GEOIP_DB) as reader:
-            for ip, stats in ip_stats.items():
-                try:
-                    r = reader.city(ip)
-                    lat, lon = r.location.latitude, r.location.longitude
-                    if not lat or not lon:
-                        continue
-                    key = f"{round(lat, 1)},{round(lon, 1)}"
-                    if key not in points:
-                        points[key] = {
-                            "lat": lat, "lon": lon,
-                            "country": r.country.name or "Unknown",
-                            "city": r.city.name or "Unknown",
-                            "count": 0, "bots": 0,
-                        }
-                    points[key]["count"] += stats["count"]
-                    points[key]["bots"] += stats["bots"]
-                except Exception:
-                    pass
-    except Exception:
-        pass
-    return list(points.values())
+    common = ["123456", "password", "admin", "qwerty", "111111", "letmein"]
+    if password and password.lower() in common:
+        score += 15
+        reasons.append("common-pass")
 
-# --- Splunk ---
+    if username and "@" in username:
+        score += 5
+        reasons.append("email-user")
 
-def _splunk_send(data):
-    url = os.environ.get("SPLUNK_HEC_URL")
-    token = os.environ.get("SPLUNK_HEC_TOKEN")
-    if not url or not token or not REQUESTS_AVAILABLE:
-        return
+    if ip and ip.startswith(("10.", "192.168.", "127.", "172.")):
+        score += 5
+        reasons.append("private-ip")
 
-    def _post():
-        try:
-            http.post(
-                url,
-                json={"event": data, "sourcetype": "honeypot"},
-                headers={"Authorization": f"Splunk {token}"},
-                timeout=5,
-                verify=False,
-            )
-        except Exception:
-            pass
+    level = "LOW"
+    if score >= 50:
+        level = "CRITICAL"
+    elif score >= 30:
+        level = "HIGH"
+    elif score >= 15:
+        level = "MEDIUM"
 
-    threading.Thread(target=_post, daemon=True).start()
+    return score, level, ",".join(reasons) if reasons else "none"
 
 # --- Log parsing ---
 
-_LOG_NEW = re.compile(
+_LOG_RE = re.compile(
     r"\[(?P<ts>[^\]]+)\] IP: (?P<ip>[\d.a-fA-F:]+) \| "
     r"Username: (?P<user>.*?) \| Password: (?P<pw>.*?) \| "
-    r"Country: (?P<country>.*?) \| City: (?P<city>.*?) \| "
     r"UA: (?P<ua>.*?) \| Bot: (?P<bot>True|False) \| "
-    r"Success: (?P<success>True|False)"
-)
-_LOG_OLD = re.compile(
-    r"\[(?P<ts>[^\]]+)\] IP: (?P<ip>[\d.a-fA-F:]+) \| "
-    r"Username: (?P<user>.*?) \| Password: (?P<pw>.*?) \| "
-    r"Country: (?P<country>.*?) \| City: (?P<city>.*?) \| "
-    r"UA: (?P<ua>.*?) \| Bot: (?P<bot>True|False)"
+    r"Risk: (?P<risk>\d+) \| Level: (?P<level>\w+) \| "
+    r"Reasons: (?P<reasons>.*?) \| Fingerprint: (?P<fp>.*?) \| "
+    r"Path: (?P<path>.*)"
 )
 
 def parse_logs():
@@ -170,7 +98,7 @@ def parse_logs():
         with open(LOG_PATH, "r") as f:
             for line in f:
                 line = line.strip()
-                m = _LOG_NEW.match(line) or _LOG_OLD.match(line)
+                m = _LOG_RE.match(line)
                 if not m:
                     continue
                 d = m.groupdict()
@@ -178,26 +106,31 @@ def parse_logs():
                     "timestamp": d["ts"],
                     "ip": d["ip"],
                     "username": d["user"],
-                    "country": d.get("country", "Unknown") or "Unknown",
-                    "city": d.get("city", "Unknown") or "Unknown",
+                    "password": d["pw"],
                     "ua": d["ua"],
                     "is_bot": d["bot"] == "True",
-                    "success": d.get("success", "False") == "True",
+                    "risk": int(d["risk"]),
+                    "level": d["level"],
+                    "reasons": d["reasons"],
+                    "fingerprint": d["fp"],
+                    "path": d["path"],
                 })
     except FileNotFoundError:
         pass
     return entries
 
-# --- Security headers ---
+def write_log(ip, username, password, ua, is_bot, risk, level, reasons, fp, path):
+    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    log_entry = (
+        f"[{timestamp}] IP: {ip} | Username: {username} | Password: {password} | "
+        f"UA: {ua} | Bot: {is_bot} | Risk: {risk} | Level: {level} | "
+        f"Reasons: {reasons} | Fingerprint: {fp} | Path: {path}\n"
+    )
+    with open(LOG_PATH, "a") as f:
+        f.write(log_entry)
+    print(f"ATTACK: {ip} | {username} | Risk={risk} {level} | {path}")
 
-@app.after_request
-def add_security_headers(response):
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "SAMEORIGIN"
-    response.headers["X-XSS-Protection"] = "1; mode=block"
-    return response
-
-# --- Public routes ---
+# --- Routes ---
 
 @app.route("/")
 def index():
@@ -205,64 +138,34 @@ def index():
 
 @app.route("/login", methods=["POST"])
 def login():
-    username = request.form.get("username")
-    password = request.form.get("password")
-    ip_address = get_real_ip()
-    user_agent = request.headers.get("User-Agent", "")
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-
-    # Debug: Render Logs mein actual header values dekhein
-    print("=== DEBUG IP ===")
-    print("CF-Connecting-IP:", request.headers.get("CF-Connecting-IP"))
-    print("X-Forwarded-For:", request.headers.get("X-Forwarded-For"))
-    print("remote_addr:", request.remote_addr)
-    print("final ip_address:", ip_address)
-    print("================")
-
-    login_success = (
-        username in VALID_CREDENTIALS
-        and VALID_CREDENTIALS[username] == password
-    )
+    username = request.form.get("username", "")
+    password = request.form.get("password", "")
+    fp = request.form.get("fingerprint", "{}")
+    ip = get_real_ip()
+    ua = request.headers.get("User-Agent", "")
 
     is_bot = not username or not password
-    if not is_bot and user_agent:
-        is_bot = any(sig in user_agent.lower() for sig in BOT_SIGNALS)
+    if not is_bot and ua:
+        is_bot = any(sig in ua.lower() for sig in BOT_SIGNALS)
 
-    country, city = get_location(ip_address)
+    risk, level, reasons = calculate_risk(username, password, ua, ip)
+    write_log(ip, username, password, ua, is_bot, risk, level, reasons, fp, "/login")
 
-    log_entry = (
-        f"[{timestamp}] IP: {ip_address} | Username: {username} | Password: {password} | "
-        f"Country: {country} | City: {city} | UA: {user_agent} | Bot: {is_bot} | "
-        f"Success: {login_success}\n"
-    )
+    time.sleep(random.uniform(0.8, 1.5))
+    # Hamesha fake dashboard par bhejo (attacker ko success feel ho)
+    return redirect(url_for("bank_dashboard"))
 
-    with open(LOG_PATH, "a") as f:
-        f.write(log_entry)
+@app.route("/bank-dashboard")
+def bank_dashboard():
+    # Fake banking dashboard - attacker ko lagega login successful
+    return render_template("bank_dashboard.html")
 
-    _splunk_send({
-        "timestamp": timestamp,
-        "ip": ip_address,
-        "username": username,
-        "country": country,
-        "city": city,
-        "user_agent": user_agent,
-        "is_bot": is_bot,
-        "success": login_success,
-    })
+@app.route("/api/fingerprint", methods=["POST"])
+def api_fingerprint():
+    # Frontend se fingerprint receive karo (optional)
+    return jsonify({"status": "ok"})
 
-    time.sleep(random.uniform(1.2, 2.5))
-    if login_success:
-        flash("Login successful!", "success")
-    else:
-        flash(random.choice([
-            "We don't recognize that username or password. Please try again.",
-            "Your username or password is incorrect. Please try again.",
-            "Sign on failed. Please verify your username and password.",
-            "We're unable to sign you on. Please check your credentials and try again.",
-        ]), "error")
-    return redirect(url_for("index"))
-
-# --- Admin routes ---
+# --- Admin SOC Dashboard ---
 
 @app.route(f"/admin-{ADMIN_PREFIX}/dashboard")
 @requires_auth
@@ -272,9 +175,8 @@ def dashboard():
     unique_ips = len(set(e["ip"] for e in entries))
     bot_count = sum(1 for e in entries if e["is_bot"])
     human_count = total - bot_count
-    bot_pct = round(bot_count / total * 100, 1) if total else 0
-    success_count = sum(1 for e in entries if e["success"])
-    fail_count = total - success_count
+    critical = sum(1 for e in entries if e["level"] == "CRITICAL")
+    high = sum(1 for e in entries if e["level"] == "HIGH")
 
     ip_counts = {}
     for e in entries:
@@ -294,15 +196,12 @@ def dashboard():
         unique_ips=unique_ips,
         bot_count=bot_count,
         human_count=human_count,
-        bot_pct=bot_pct,
-        human_pct=round(100 - bot_pct, 1) if total else 0,
-        success_count=success_count,
-        fail_count=fail_count,
+        critical=critical,
+        high=high,
         top_ips=top_ips,
-        recent=list(reversed(entries[-10:])),
+        recent=list(reversed(entries[-20:])),
         timeline_labels=list(timeline.keys()),
         timeline_data=list(timeline.values()),
-        map_data=get_map_data(entries),
         entries=entries,
     )
 
