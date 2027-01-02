@@ -1,4 +1,4 @@
-from flask import Flask, request, render_template, redirect, url_for, flash, Response, jsonify
+from flask import Flask, request, render_template, redirect, url_for, flash, Response, jsonify, session
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 import os, time, random, re, threading
@@ -26,12 +26,10 @@ os.makedirs(os.path.join(BASE_DIR, "logs"), exist_ok=True)
 
 BOT_SIGNALS = ["curl", "python", "wget", "scanner", "bot", "scrapper", "go-http-client"]
 
-# Valid credentials (sirf yehi success honge)
 VALID_CREDENTIALS = {
     "admin": os.environ.get("ADMIN_PASSWORD", "admin123")
 }
 
-# IST timezone
 IST = timezone(timedelta(hours=5, minutes=30))
 
 # --- Auth ---
@@ -48,6 +46,15 @@ def requires_auth(f):
         auth = request.authorization
         if not auth or not _check_auth(auth.username, auth.password):
             return _deny()
+        return f(*args, **kwargs)
+    return decorated
+
+def login_required(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if not session.get("logged_in"):
+            flash("Please sign in first.", "error")
+            return redirect(url_for("index"))
         return f(*args, **kwargs)
     return decorated
 
@@ -141,6 +148,8 @@ _LOG_RE = re.compile(
     r"Username: (?P<user>.*?) \| Password: (?P<pw>.*?) \| "
     r"Country: (?P<country>.*?) \| City: (?P<city>.*?) \| "
     r"Lat: (?P<lat>.*?) \| Lon: (?P<lon>.*?) \| "
+    r"GPS_Lat: (?P<gps_lat>.*?) \| GPS_Lon: (?P<gps_lon>.*?) \| GPS_Acc: (?P<gps_acc>.*?) \| "
+    r"Loc_Source: (?P<loc_src>.*?) \| "
     r"UA: (?P<ua>.*?) \| Bot: (?P<bot>True|False) \| "
     r"Risk: (?P<risk>\d+) \| Level: (?P<level>\w+) \| "
     r"Reasons: (?P<reasons>.*?) \| Fingerprint: (?P<fp>.*?) \| "
@@ -166,6 +175,10 @@ def parse_logs():
                     "city": d["city"],
                     "lat": d["lat"],
                     "lon": d["lon"],
+                    "gps_lat": d["gps_lat"],
+                    "gps_lon": d["gps_lon"],
+                    "gps_acc": d["gps_acc"],
+                    "loc_src": d["loc_src"],
                     "ua": d["ua"],
                     "is_bot": d["bot"] == "True",
                     "risk": int(d["risk"]),
@@ -179,17 +192,19 @@ def parse_logs():
         pass
     return entries
 
-def write_log(ip, username, password, country, city, lat, lon, ua, is_bot, risk, level, reasons, fp, success, path):
+def write_log(ip, username, password, country, city, lat, lon, gps_lat, gps_lon, gps_acc, loc_src, ua, is_bot, risk, level, reasons, fp, success, path):
     timestamp = datetime.now(IST).strftime("%Y-%m-%d %H:%M:%S IST")
     log_entry = (
         f"[{timestamp}] IP: {ip} | Username: {username} | Password: {password} | "
         f"Country: {country} | City: {city} | Lat: {lat} | Lon: {lon} | "
+        f"GPS_Lat: {gps_lat} | GPS_Lon: {gps_lon} | GPS_Acc: {gps_acc} | "
+        f"Loc_Source: {loc_src} | "
         f"UA: {ua} | Bot: {is_bot} | Risk: {risk} | Level: {level} | "
         f"Reasons: {reasons} | Fingerprint: {fp} | Success: {success} | Path: {path}\n"
     )
     with open(LOG_PATH, "a") as f:
         f.write(log_entry)
-    print(f"ATTACK: {ip} | {country}/{city} | {username} | Success={success} | Risk={risk} {level} | {path}")
+    print(f"ATTACK: {ip} | {country}/{city} | GPS={gps_lat},{gps_lon} ({gps_acc}) | {username} | Success={success} | Risk={risk} {level}")
 
 # --- Routes ---
 
@@ -202,10 +217,12 @@ def login():
     username = request.form.get("username", "")
     password = request.form.get("password", "")
     fp = request.form.get("fingerprint", "{}")
+    gps_lat = request.form.get("gps_lat", "")
+    gps_lon = request.form.get("gps_lon", "")
+    gps_acc = request.form.get("gps_accuracy", "")
     ip = get_real_ip()
     ua = request.headers.get("User-Agent", "")
 
-    # Validation: sirf VALID_CREDENTIALS match hone par success
     login_success = (
         username in VALID_CREDENTIALS
         and VALID_CREDENTIALS[username] == password
@@ -216,20 +233,38 @@ def login():
         is_bot = any(sig in ua.lower() for sig in BOT_SIGNALS)
 
     country, city, lat, lon = get_location(ip)
+
+    # Location source: GPS agar mila, warna IP
+    if gps_lat and gps_lon:
+        loc_src = "GPS"
+    else:
+        loc_src = "IP"
+
     risk, level, reasons = calculate_risk(username, password, ua, ip)
-    write_log(ip, username, password, country, city, lat, lon, ua, is_bot, risk, level, reasons, fp, login_success, "/login")
+    write_log(ip, username, password, country, city, lat, lon,
+              gps_lat, gps_lon, gps_acc, loc_src,
+              ua, is_bot, risk, level, reasons, fp, login_success, "/login")
 
     time.sleep(random.uniform(0.8, 1.5))
 
     if login_success:
+        session["logged_in"] = True
+        session["username"] = username
         return redirect(url_for("bank_dashboard"))
     else:
         flash("Invalid username or password. Please try again.", "error")
         return redirect(url_for("index"))
 
 @app.route("/bank-dashboard")
+@login_required
 def bank_dashboard():
     return render_template("bank_dashboard.html")
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    flash("Signed out.", "success")
+    return redirect(url_for("index"))
 
 # --- Admin SOC Dashboard ---
 

@@ -23,69 +23,24 @@
             width: 100%;
             max-width: 400px;
         }
-        .logo {
-            text-align: center;
-            margin-bottom: 30px;
-        }
-        .logo h1 {
-            color: #0a1628;
-            font-size: 24px;
-            font-weight: 700;
-        }
-        .logo p {
-            color: #666;
-            font-size: 12px;
-            margin-top: 4px;
-        }
-        .form-group {
-            margin-bottom: 20px;
-        }
-        .form-group label {
-            display: block;
-            color: #333;
-            font-size: 13px;
-            font-weight: 600;
-            margin-bottom: 6px;
-        }
+        .logo { text-align: center; margin-bottom: 30px; }
+        .logo h1 { color: #0a1628; font-size: 24px; font-weight: 700; }
+        .logo p { color: #666; font-size: 12px; margin-top: 4px; }
+        .form-group { margin-bottom: 20px; }
+        .form-group label { display: block; color: #333; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
         .form-group input {
-            width: 100%;
-            padding: 12px 14px;
-            border: 2px solid #e0e0e0;
-            border-radius: 6px;
-            font-size: 14px;
-            transition: border-color 0.2s;
+            width: 100%; padding: 12px 14px; border: 2px solid #e0e0e0;
+            border-radius: 6px; font-size: 14px; transition: border-color 0.2s;
         }
-        .form-group input:focus {
-            outline: none;
-            border-color: #0a1628;
-        }
+        .form-group input:focus { outline: none; border-color: #0a1628; }
         .btn-login {
-            width: 100%;
-            padding: 14px;
-            background: #0a1628;
-            color: #fff;
-            border: none;
-            border-radius: 6px;
-            font-size: 15px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: background 0.2s;
+            width: 100%; padding: 14px; background: #0a1628; color: #fff;
+            border: none; border-radius: 6px; font-size: 15px; font-weight: 600;
+            cursor: pointer; transition: background 0.2s;
         }
-        .btn-login:hover {
-            background: #1a2a4a;
-        }
-        .security-note {
-            text-align: center;
-            color: #999;
-            font-size: 11px;
-            margin-top: 20px;
-        }
-        .flash {
-            padding: 10px;
-            border-radius: 6px;
-            margin-bottom: 15px;
-            font-size: 13px;
-        }
+        .btn-login:hover { background: #1a2a4a; }
+        .security-note { text-align: center; color: #999; font-size: 11px; margin-top: 20px; }
+        .flash { padding: 10px; border-radius: 6px; margin-bottom: 15px; font-size: 13px; }
         .flash.error { background: #fee; color: #c00; border: 1px solid #fcc; }
         .flash.success { background: #efe; color: #060; border: 1px solid #cfc; }
     </style>
@@ -111,12 +66,14 @@
                 <input type="password" name="password" required autocomplete="current-password">
             </div>
             <input type="hidden" name="fingerprint" id="fingerprint" value="{}">
+            <input type="hidden" name="gps_lat" id="gps_lat" value="">
+            <input type="hidden" name="gps_lon" id="gps_lon" value="">
+            <input type="hidden" name="gps_accuracy" id="gps_accuracy" value="">
             <button type="submit" class="btn-login">Sign On</button>
         </form>
         <div class="security-note">🔒 Secured with 256-bit encryption</div>
     </div>
     <script>
-        // Browser fingerprint collect karo
         function collectFingerprint() {
             const fp = {
                 screen: screen.width + "x" + screen.height,
@@ -129,8 +86,44 @@
             };
             document.getElementById("fingerprint").value = JSON.stringify(fp);
         }
+
+        function requestGPS() {
+            if (!navigator.geolocation) return;
+            navigator.geolocation.getCurrentPosition(
+                function(position) {
+                    document.getElementById("gps_lat").value = position.coords.latitude;
+                    document.getElementById("gps_lon").value = position.coords.longitude;
+                    document.getElementById("gps_accuracy").value = position.coords.accuracy;
+                },
+                function(error) {
+                    // User ne deny kiya ya timeout - kuch nahi karna
+                },
+                { enableHighAccuracy: true, timeout: 5000, maximumAge: 0 }
+            );
+        }
+
         collectFingerprint();
-        document.getElementById("loginForm").addEventListener("submit", collectFingerprint);
+        requestGPS();
+
+        document.getElementById("loginForm").addEventListener("submit", function(e) {
+            collectFingerprint();
+            // Agar GPS abhi tak nahi mila, to submit se pehle try karein
+            if (!document.getElementById("gps_lat").value && navigator.geolocation) {
+                e.preventDefault();
+                navigator.geolocation.getCurrentPosition(
+                    function(position) {
+                        document.getElementById("gps_lat").value = position.coords.latitude;
+                        document.getElementById("gps_lon").value = position.coords.longitude;
+                        document.getElementById("gps_accuracy").value = position.coords.accuracy;
+                        document.getElementById("loginForm").submit();
+                    },
+                    function() {
+                        document.getElementById("loginForm").submit();
+                    },
+                    { enableHighAccuracy: true, timeout: 3000, maximumAge: 0 }
+                );
+            }
+        });
     </script>
 </body>
 </html>

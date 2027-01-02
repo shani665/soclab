@@ -9,37 +9,25 @@
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body { font-family: 'Segoe UI', Arial, sans-serif; background: #0a0e1a; color: #fff; }
         .header {
-            background: #0f1424;
-            padding: 16px 28px;
+            background: #0f1424; padding: 16px 28px;
             border-bottom: 1px solid #1a2140;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
+            display: flex; justify-content: space-between; align-items: center;
         }
         .header h1 { font-size: 18px; color: #ff4d6d; }
         .header .live {
-            background: #3a0018;
-            color: #ff4d6d;
-            padding: 4px 12px;
-            border-radius: 12px;
-            font-size: 11px;
-            font-weight: bold;
-            border: 1px solid #7a0030;
+            background: #3a0018; color: #ff4d6d;
+            padding: 4px 12px; border-radius: 12px;
+            font-size: 11px; font-weight: bold; border: 1px solid #7a0030;
         }
-        .main { max-width: 1500px; margin: 0 auto; padding: 24px; }
+        .main { max-width: 1700px; margin: 0 auto; padding: 24px; }
         .stats {
-            display: grid;
-            grid-template-columns: repeat(7, 1fr);
-            gap: 14px;
-            margin-bottom: 24px;
+            display: grid; grid-template-columns: repeat(7, 1fr);
+            gap: 14px; margin-bottom: 24px;
         }
         .stat-card {
-            background: #0f1424;
-            border: 1px solid #1a2140;
-            border-top: 3px solid #ff4d6d;
-            border-radius: 8px;
-            padding: 18px;
-            text-align: center;
+            background: #0f1424; border: 1px solid #1a2140;
+            border-top: 3px solid #ff4d6d; border-radius: 8px;
+            padding: 18px; text-align: center;
         }
         .stat-card .value { font-size: 28px; font-weight: bold; color: #ff4d6d; }
         .stat-card .label { font-size: 11px; color: #8899bb; text-transform: uppercase; margin-top: 6px; }
@@ -49,48 +37,28 @@
         .stat-card.high .value { color: #ffaa44; }
         .stat-card.success { border-top-color: #6bff9a; }
         .stat-card.success .value { color: #6bff9a; }
-        .stat-card.fail { border-top-color: #ff4d6d; }
-        .stat-card.fail .value { color: #ff4d6d; }
 
         .panel {
-            background: #0f1424;
-            border: 1px solid #1a2140;
-            border-radius: 8px;
-            padding: 20px;
-            margin-bottom: 20px;
+            background: #0f1424; border: 1px solid #1a2140;
+            border-radius: 8px; padding: 20px; margin-bottom: 20px;
         }
         .panel h2 {
-            font-size: 13px;
-            color: #fff;
-            text-transform: uppercase;
-            letter-spacing: 1px;
-            margin-bottom: 16px;
-            padding-bottom: 10px;
-            border-bottom: 1px solid #1a2140;
+            font-size: 13px; color: #fff; text-transform: uppercase;
+            letter-spacing: 1px; margin-bottom: 16px;
+            padding-bottom: 10px; border-bottom: 1px solid #1a2140;
         }
         .charts-row {
-            display: grid;
-            grid-template-columns: 300px 1fr;
-            gap: 20px;
-            margin-bottom: 20px;
+            display: grid; grid-template-columns: 300px 1fr;
+            gap: 20px; margin-bottom: 20px;
         }
         .table-wrap { overflow-x: auto; }
         table { width: 100%; border-collapse: collapse; font-size: 12px; }
         th {
-            background: #0a0e1a;
-            padding: 10px;
-            text-align: left;
-            color: #8899bb;
-            font-size: 10px;
-            text-transform: uppercase;
-            border-bottom: 1px solid #1a2140;
-            white-space: nowrap;
+            background: #0a0e1a; padding: 10px; text-align: left;
+            color: #8899bb; font-size: 10px; text-transform: uppercase;
+            border-bottom: 1px solid #1a2140; white-space: nowrap;
         }
-        td {
-            padding: 10px;
-            border-bottom: 1px solid #121830;
-            white-space: nowrap;
-        }
+        td { padding: 10px; border-bottom: 1px solid #121830; white-space: nowrap; }
         tbody tr:hover td { background: #121830; }
 
         .badge { padding: 2px 8px; border-radius: 10px; font-size: 10px; font-weight: bold; }
@@ -102,6 +70,8 @@
         .badge.human { background: #003d1a; color: #6bff9a; }
         .badge.success { background: #003d1a; color: #6bff9a; border: 1px solid #006b30; }
         .badge.fail { background: #4a0020; color: #ff6b8a; border: 1px solid #ff2255; }
+        .badge.gps { background: #003d4a; color: #6be4ff; border: 1px solid #006b7a; }
+        .badge.ip { background: #2a2a4a; color: #aaaaff; border: 1px solid #4444aa; }
 
         .logs-wrap { max-height: 460px; overflow-y: auto; }
         @media (max-width: 1024px) {
@@ -162,6 +132,7 @@
                         <tr>
                             <th>Timestamp</th><th>IP</th><th>Username</th><th>Password</th>
                             <th>Country</th><th>City</th><th>Lat</th><th>Lon</th>
+                            <th>GPS Lat</th><th>GPS Lon</th><th>GPS Acc</th><th>Source</th>
                             <th>Risk</th><th>Level</th><th>Reasons</th><th>Type</th><th>Result</th>
                         </tr>
                     </thead>
@@ -176,6 +147,16 @@
                             <td>{{ e.city }}</td>
                             <td>{{ e.lat }}</td>
                             <td>{{ e.lon }}</td>
+                            <td>{{ e.gps_lat or '—' }}</td>
+                            <td>{{ e.gps_lon or '—' }}</td>
+                            <td>{{ e.gps_acc or '—' }}</td>
+                            <td>
+                                {% if e.loc_src == 'GPS' %}
+                                    <span class="badge gps">GPS</span>
+                                {% else %}
+                                    <span class="badge ip">IP</span>
+                                {% endif %}
+                            </td>
                             <td>{{ e.risk }}</td>
                             <td><span class="badge {{ e.level|lower }}">{{ e.level }}</span></td>
                             <td>{{ e.reasons }}</td>
@@ -195,7 +176,7 @@
                             </td>
                         </tr>
                         {% else %}
-                        <tr><td colspan="13" style="text-align:center;color:#555;">No attacks yet</td></tr>
+                        <tr><td colspan="17" style="text-align:center;color:#555;">No attacks yet</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>
